@@ -1,0 +1,18 @@
+{
+  "error_spike": {
+    "threshold": 5,
+    "window_minutes": 5,
+    "priority": "P1"
+  },
+  "keywords": [
+    {"name": "timeout", "pattern": "timed? ?out", "priority": "P2"},
+    {"name": "connection_refused", "pattern": "connection refused", "priority": "P1"},
+    {"name": "queue_backlog", "pattern": "queue depth \\d{4,}", "priority": "P2"},
+    {"name": "auth_failure", "pattern": "authentication failed|invalid token", "priority": "P3"}
+  ],
+  "silent_service": {
+    "expected_services": ["checkin-api", "baggage-svc", "boarding-gw", "payment-api"],
+    "max_silence_minutes": 10,
+    "priority": "P2"
+  }
+}
