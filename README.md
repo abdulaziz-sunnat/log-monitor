@@ -82,6 +82,52 @@ YYYY-MM-DD HH:MM:SS LEVEL [service-name] message
 
 Levels: `DEBUG`, `INFO`, `WARN`/`WARNING`, `ERROR`, `CRITICAL`. Lines in any other format are counted as unrecognised and skipped, never crashed on.
 
+## Tested on a real Kafka broker
+
+[`kafka_lag.py`](kafka_lag.py) reads **real consumer lag** from Kafka using Kafka's own command-line tools (`kafka-consumer-groups.sh --describe` and `kafka-get-offsets.sh`), the same ones a middleware support engineer uses on shift. It writes each sample as a metric line, so log-monitor can raise incidents from it. Still no Python packages needed.
+
+[`demo/kafka-demo.sh`](demo/kafka-demo.sh) runs the whole thing on Kafka 4.3.2 (single node, KRaft mode):
+
+1. Starts a broker and creates a `bag-sortation` topic (3 partitions) and a `bag-sortation.dlq` dead-letter topic.
+2. Plays out a busy morning in 5 rounds: producers send bigger and bigger bursts of bag messages while the `baggage-svc` consumer group keeps up less and less.
+3. In round 4, three bags fail routing and go to the dead-letter topic.
+4. In round 5 the consumers catch up.
+5. Samples the real lag after every round, then runs log-monitor on the samples.
+
+```bash
+export KAFKA_HOME=~/kafka/kafka_2.13-4.3.2
+bash demo/kafka-demo.sh
+```
+
+Lag sampled from the broker (from a real run, [`demo/kafka-demo.log`](demo/kafka-demo.log)):
+
+```
+2026-11-27 13:59:29 INFO [baggage-svc] Queue metrics topic=bag-sortation depth=0 lag=0 dlq=0
+2026-11-27 13:59:37 INFO [baggage-svc] Queue metrics topic=bag-sortation depth=150 lag=150 dlq=0
+2026-11-27 13:59:44 INFO [baggage-svc] Queue metrics topic=bag-sortation depth=450 lag=450 dlq=0
+2026-11-27 13:59:52 WARN [baggage-svc] Queue metrics topic=bag-sortation depth=1000 lag=1000 dlq=3
+2026-11-27 13:59:59 WARN [baggage-svc] Queue metrics topic=bag-sortation depth=0 lag=0 dlq=3
+```
+
+log-monitor's report on it:
+
+```
+Parsed 5 lines (0 unrecognised)
+
+SERVICE             INFO  WARN  ERROR  CRIT
+baggage-svc            3     2      0     0
+
+3 incident(s):
+  [P1] baggage-svc      queue:dead_letters           x2    since 2026-11-27 13:59:52  topic bag-sortation: dlq peaked at 3 (limit 0)
+       runbook: runbooks/queue-dead-letters.md
+  [P2] baggage-svc      queue:lag_growing            x4    since 2026-11-27 13:59:29  topic bag-sortation: lag rose 4 samples in a row (0 -> 1000)
+       runbook: runbooks/queue-lag-growing.md
+  [P2] baggage-svc      queue:consumer_lag           x1    since 2026-11-27 13:59:52  topic bag-sortation: lag peaked at 1000 (limit 500)
+       runbook: runbooks/queue-consumer-lag.md
+```
+
+The lag-growing alert fired before the hard limit was crossed, and the dead letters stayed a P1 even after the consumers caught up, because those 3 bags still need someone to handle them.
+
 ## Runbooks
 
 Every incident points to a runbook in [`runbooks/`](runbooks/): what the alert means, what to check first, how to fix it, and when to escalate. This is how an on-call engineer gets from an alert to a fix quickly, at 3am, without guessing.
@@ -146,6 +192,6 @@ python3 -m unittest -v
 ## Ideas for next steps
 
 - Follow mode (`tail -f`) for live monitoring
-- Read metrics straight from Kafka (consumer group lag) instead of from log lines
+- Run `kafka_lag.py` on a schedule (cron or systemd timer) and alert a chat channel on P1
 - Send P1 alerts to email or a chat webhook
 - Read JSON logs and forward incidents to a ticketing tool such as ServiceNow
