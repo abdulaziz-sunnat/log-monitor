@@ -15,7 +15,7 @@ Every incident links to a runbook in runbooks/ that says what to check,
 how to fix it and when to escalate.
 
 Each finding becomes an Incident with a priority (P1 = most urgent).
-Standard library only, so it runs anywhere Python 3.9+ is installed.
+Standard library only, so it runs anywhere Python 3.10+ is installed.
 """
 
 import argparse

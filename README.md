@@ -30,7 +30,7 @@ All thresholds, patterns and priorities live in [`config.json`](config.json), so
 
 ## Run it
 
-Needs Python 3.9+ and no other packages.
+Needs Python 3.10+ and no other packages (tested on 3.10, 3.12 and 3.13).
 
 ```bash
 python3 log_monitor.py sample.log
