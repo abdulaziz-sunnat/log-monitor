@@ -1,8 +1,12 @@
 # log-monitor
 
+[![tests](https://github.com/abdulaziz-sunnat/log-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/abdulaziz-sunnat/log-monitor/actions/workflows/tests.yml)
+
 A small Python tool that reads application logs and turns them into **prioritised incidents** (P1–P3), the way an IT operations or support team triages alerts.
 
 I built it after a year in airport operations, where one slow payment gateway or a dropped baggage broker meant queues at every counter. The sample data imitates that kind of system (check-in, baggage, boarding, payments, and a message broker between them). All of it is made up.
+
+![log-monitor output on the sample log](assets/demo-output.svg)
 
 ## What it detects
 
