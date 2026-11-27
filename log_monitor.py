@@ -8,6 +8,11 @@ and checks them against rules in config.json:
   * error spikes:   too many ERROR lines from one service inside a time window
   * keyword alerts: known bad messages (timeouts, refused connections, ...)
   * silent service: a service that stopped logging (no heartbeat)
+  * queue health:   message-queue metrics (depth, consumer lag, dead letters)
+                    from lines like "Queue metrics topic=orders depth=120 lag=40 dlq=0"
+
+Every incident links to a runbook in runbooks/ that says what to check,
+how to fix it and when to escalate.
 
 Each finding becomes an Incident with a priority (P1 = most urgent).
 Standard library only, so it runs anywhere Python 3.9+ is installed.
@@ -15,6 +20,7 @@ Standard library only, so it runs anywhere Python 3.9+ is installed.
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections import defaultdict, deque
@@ -29,6 +35,8 @@ LINE_RE = re.compile(
 )
 TS_FORMAT = "%Y-%m-%d %H:%M:%S"
 PRIORITY_ORDER = {"P1": 1, "P2": 2, "P3": 3}
+METRIC_RE = re.compile(r"\b(\w+)=([\w.-]+)")
+RUNBOOK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runbooks")
 
 
 @dataclass
@@ -47,6 +55,7 @@ class Incident:
     first_seen: str
     count: int
     detail: str
+    runbook: str = ""
 
 
 def parse_line(line):
@@ -157,6 +166,73 @@ def check_silent_services(entries, rule, now=None):
     return incidents
 
 
+def check_queues(entries, rule):
+    """Check message-queue metrics per (service, topic).
+
+    * each entry in rule["checks"] flags a metric that goes above its max
+      (for example consumer lag above 500, or any message in the dead-letter queue)
+    * rule["growing"] flags a metric that keeps rising for N samples in a row,
+      which means consumers are falling behind even before a limit is hit
+    """
+    found, peak = {}, {}
+    streak, run_start, last_value = {}, {}, {}
+    growing = rule.get("growing")
+    for e in entries:
+        pairs = dict(METRIC_RE.findall(e.message))
+        topic = pairs.get("topic")
+        if not topic:
+            continue
+        for check in rule.get("checks", []):
+            raw = pairs.get(check["field"], "")
+            if not raw.isdigit() or int(raw) <= check["max"]:
+                continue
+            value, key = int(raw), (e.service, topic, check["name"])
+            if key not in found:
+                found[key] = Incident(
+                    priority=check["priority"],
+                    service=e.service,
+                    rule=f"queue:{check['name']}",
+                    first_seen=e.time.strftime(TS_FORMAT),
+                    count=0,
+                    detail="",
+                )
+                peak[key] = value
+            found[key].count += 1
+            peak[key] = max(peak[key], value)
+            found[key].detail = (
+                f"topic {topic}: {check['field']} peaked at {peak[key]} (limit {check['max']})"
+            )
+        if growing and pairs.get(growing["field"], "").isdigit():
+            value, series = int(pairs[growing["field"]]), (e.service, topic)
+            if series in last_value and value > last_value[series]:
+                streak[series] += 1
+            else:
+                streak[series], run_start[series] = 1, (e.time, value)
+            last_value[series] = value
+            if streak[series] >= growing["samples"]:
+                key = (e.service, topic, "lag_growing")
+                start_time, start_value = run_start[series]
+                found[key] = Incident(
+                    priority=growing["priority"],
+                    service=e.service,
+                    rule="queue:lag_growing",
+                    first_seen=start_time.strftime(TS_FORMAT),
+                    count=max(streak[series], found[key].count if key in found else 0),
+                    detail=(f"topic {topic}: {growing['field']} rose {streak[series]} samples "
+                            f"in a row ({start_value} -> {value})"),
+                )
+    return list(found.values())
+
+
+def attach_runbooks(incidents, runbook_dir=RUNBOOK_DIR):
+    """Point each incident at runbooks/<rule>.md when that file exists."""
+    for i in incidents:
+        name = i.rule.replace(":", "-").replace("_", "-") + ".md"
+        if os.path.exists(os.path.join(runbook_dir, name)):
+            i.runbook = f"runbooks/{name}"
+    return incidents
+
+
 def analyse(entries, config, now=None):
     """Run every enabled rule and return incidents, most urgent first."""
     incidents = []
@@ -166,6 +242,9 @@ def analyse(entries, config, now=None):
         incidents += check_keywords(entries, config["keywords"])
     if "silent_service" in config:
         incidents += check_silent_services(entries, config["silent_service"], now)
+    if "queue_health" in config:
+        incidents += check_queues(entries, config["queue_health"])
+    attach_runbooks(incidents)
     incidents.sort(key=lambda i: (PRIORITY_ORDER.get(i.priority, 9), i.first_seen))
     return incidents
 
@@ -192,6 +271,8 @@ def print_report(entries, skipped, incidents):
     for i in incidents:
         print(f"  [{i.priority}] {i.service:<16} {i.rule:<28} "
               f"x{i.count:<4} since {i.first_seen}  {i.detail}")
+        if i.runbook:
+            print(f"       runbook: {i.runbook}")
 
 
 def main(argv=None):

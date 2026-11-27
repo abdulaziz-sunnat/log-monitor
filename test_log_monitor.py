@@ -59,6 +59,56 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(found, {"a": "silent for 30 min", "c": "no log lines at all"})
 
 
+class QueueTests(unittest.TestCase):
+    rule = {
+        "checks": [
+            {"name": "consumer_lag", "field": "lag", "max": 500, "priority": "P2"},
+            {"name": "dead_letters", "field": "dlq", "max": 0, "priority": "P1"},
+        ],
+        "growing": {"field": "lag", "samples": 3, "priority": "P2"},
+    }
+
+    def queue(self, *rows):
+        entries, _ = lm.parse_lines(lines(*rows))
+        return {i.rule: i for i in lm.check_queues(entries, self.rule)}
+
+    def test_lag_over_limit_keeps_peak(self):
+        found = self.queue(
+            "08:00:00 INFO [b] Queue metrics topic=t depth=1 lag=900 dlq=0",
+            "08:01:00 INFO [b] Queue metrics topic=t depth=1 lag=600 dlq=0")
+        self.assertEqual(found["queue:consumer_lag"].count, 2)
+        self.assertIn("peaked at 900", found["queue:consumer_lag"].detail)
+
+    def test_any_dead_letter_is_p1(self):
+        found = self.queue("08:00:00 INFO [b] Queue metrics topic=t depth=1 lag=1 dlq=1")
+        self.assertEqual(found["queue:dead_letters"].priority, "P1")
+
+    def test_lag_rising_three_samples_is_flagged(self):
+        found = self.queue(
+            "08:00:00 INFO [b] Queue metrics topic=t lag=10",
+            "08:01:00 INFO [b] Queue metrics topic=t lag=20",
+            "08:02:00 INFO [b] Queue metrics topic=t lag=30")
+        self.assertIn("(10 -> 30)", found["queue:lag_growing"].detail)
+
+    def test_lag_that_drops_resets_the_trend(self):
+        found = self.queue(
+            "08:00:00 INFO [b] Queue metrics topic=t lag=10",
+            "08:01:00 INFO [b] Queue metrics topic=t lag=20",
+            "08:02:00 INFO [b] Queue metrics topic=t lag=5",
+            "08:03:00 INFO [b] Queue metrics topic=t lag=8")
+        self.assertNotIn("queue:lag_growing", found)
+
+    def test_topics_are_tracked_separately(self):
+        found = self.queue(
+            "08:00:00 INFO [b] Queue metrics topic=x lag=10",
+            "08:01:00 INFO [b] Queue metrics topic=y lag=20",
+            "08:02:00 INFO [b] Queue metrics topic=x lag=30")
+        self.assertNotIn("queue:lag_growing", found)
+
+    def test_lines_without_topic_are_ignored(self):
+        self.assertEqual(self.queue("08:00:00 INFO [b] lag=9999 dlq=5"), {})
+
+
 class SampleLogTests(unittest.TestCase):
     def test_sample_log_end_to_end(self):
         with open(os.path.join(HERE, "config.json")) as f:
@@ -72,6 +122,18 @@ class SampleLogTests(unittest.TestCase):
         self.assertIn(("payment-api", "error_spike"), rules)
         self.assertIn(("baggage-svc", "keyword:connection_refused"), rules)
         self.assertIn(("boarding-gw", "silent_service"), rules)
+        self.assertIn(("baggage-svc", "queue:dead_letters"), rules)
+        self.assertIn(("baggage-svc", "queue:lag_growing"), rules)
+        self.assertNotIn("checkin-api", {i.service for i in incidents if i.rule.startswith("queue:")})
+
+    def test_every_sample_incident_has_a_runbook_file(self):
+        with open(os.path.join(HERE, "config.json")) as f:
+            config = json.load(f)
+        with open(os.path.join(HERE, "sample.log")) as f:
+            entries, _ = lm.parse_lines(f.readlines())
+        for i in lm.analyse(entries, config):
+            self.assertTrue(i.runbook, f"no runbook for {i.rule}")
+            self.assertTrue(os.path.exists(os.path.join(HERE, i.runbook)))
 
     def test_exit_code_is_2_when_p1(self):
         code = lm.main([os.path.join(HERE, "sample.log"), "-c", os.path.join(HERE, "config.json")])
