@@ -1,0 +1,5 @@
+2026-11-27 13:59:29 INFO [baggage-svc] Queue metrics topic=bag-sortation depth=0 lag=0 dlq=0
+2026-11-27 13:59:37 INFO [baggage-svc] Queue metrics topic=bag-sortation depth=150 lag=150 dlq=0
+2026-11-27 13:59:44 INFO [baggage-svc] Queue metrics topic=bag-sortation depth=450 lag=450 dlq=0
+2026-11-27 13:59:52 WARN [baggage-svc] Queue metrics topic=bag-sortation depth=1000 lag=1000 dlq=3
+2026-11-27 13:59:59 WARN [baggage-svc] Queue metrics topic=bag-sortation depth=0 lag=0 dlq=3

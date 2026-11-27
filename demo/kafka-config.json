@@ -1,0 +1,36 @@
+{
+  "silent_service": {
+    "expected_services": [
+      "baggage-svc"
+    ],
+    "max_silence_minutes": 10,
+    "priority": "P2"
+  },
+  "queue_health": {
+    "checks": [
+      {
+        "name": "depth",
+        "field": "depth",
+        "max": 1000,
+        "priority": "P2"
+      },
+      {
+        "name": "consumer_lag",
+        "field": "lag",
+        "max": 500,
+        "priority": "P2"
+      },
+      {
+        "name": "dead_letters",
+        "field": "dlq",
+        "max": 0,
+        "priority": "P1"
+      }
+    ],
+    "growing": {
+      "field": "lag",
+      "samples": 3,
+      "priority": "P2"
+    }
+  }
+}

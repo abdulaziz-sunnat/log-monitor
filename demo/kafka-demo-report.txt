@@ -1,0 +1,12 @@
+Parsed 5 lines (0 unrecognised)
+
+SERVICE             INFO  WARN  ERROR  CRIT
+baggage-svc            3     2      0     0
+
+3 incident(s):
+  [P1] baggage-svc      queue:dead_letters           x2    since 2026-11-27 13:59:52  topic bag-sortation: dlq peaked at 3 (limit 0)
+       runbook: runbooks/queue-dead-letters.md
+  [P2] baggage-svc      queue:lag_growing            x4    since 2026-11-27 13:59:29  topic bag-sortation: lag rose 4 samples in a row (0 -> 1000)
+       runbook: runbooks/queue-lag-growing.md
+  [P2] baggage-svc      queue:consumer_lag           x1    since 2026-11-27 13:59:52  topic bag-sortation: lag peaked at 1000 (limit 500)
+       runbook: runbooks/queue-consumer-lag.md
